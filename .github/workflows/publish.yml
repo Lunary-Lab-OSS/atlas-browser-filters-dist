@@ -1,0 +1,89 @@
+name: Publish browser filter subscription
+on:
+  pull_request:
+  schedule:
+    - cron: '17 8 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: public-browser-filter-list
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate release manifest and fail closed
+        run: |
+          python3 -m py_compile publish.py
+          python3 - <<'PY'
+          import hashlib, json, tempfile
+          from pathlib import Path
+          from publish import validate, HEADER
+          with tempfile.TemporaryDirectory() as directory:
+              root = Path(directory)
+              def fixture(rule):
+                  content = (HEADER + rule + '\n').encode()
+                  assets = {'mobile-app-nags.txt': content, 'subscriptions.json': b'{}'}
+                  for name, data in assets.items():
+                      (root / name).write_bytes(data)
+                  (root / 'release-manifest.json').write_text(json.dumps({'schema_version': 1, 'version': 'v1.0.0', 'sha256': {k: hashlib.sha256(v).hexdigest() for k,v in assets.items()}}))
+                  return content
+              expected = fixture('reddit.com##.app-nag')
+              assert validate(root, 'v1.0.0') == expected
+              def refuses(version):
+                  try:
+                      validate(root, version)
+                  except ValueError:
+                      return
+                  raise AssertionError('invalid artifact accepted')
+              refuses('v1.0.1')
+              (root / 'mobile-app-nags.txt').write_bytes(b'tampered')
+              refuses('v1.0.0')
+              fixture('example.com##.app-nag')
+              refuses('v1.0.0')
+              fixture('reddit.com##.app-nag:style(display:none)')
+              refuses('v1.0.0')
+          PY
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: validate
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Install pinned ORAS
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --proto '=https' --output "$RUNNER_TEMP/oras.tar.gz" https://github.com/oras-project/oras/releases/download/v1.3.6/oras_1.3.6_linux_amd64.tar.gz
+          echo '66fb0ad7206f3f6fa77ed5b552049d364ccf4b50b1684554f731f76302b52ca0  '"$RUNNER_TEMP/oras.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/oras-bin"
+          tar -xzf "$RUNNER_TEMP/oras.tar.gz" -C "$RUNNER_TEMP/oras-bin" oras
+          echo "$RUNNER_TEMP/oras-bin" >> "$GITHUB_PATH"
+      - name: Verify and update generated output only
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --heads origin published >/dev/null; then
+            git fetch origin published
+            git worktree add -b output "$RUNNER_TEMP/published" origin/published
+          else
+            git worktree add --detach "$RUNNER_TEMP/published" HEAD
+            git -C "$RUNNER_TEMP/published" switch --orphan output
+          fi
+          python3 publish.py "$RUNNER_TEMP/published"
+          cd "$RUNNER_TEMP/published"
+          git add -- mobile-app-nags.txt release.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Publish verified filter subscription'
+          git push origin HEAD:refs/heads/published
