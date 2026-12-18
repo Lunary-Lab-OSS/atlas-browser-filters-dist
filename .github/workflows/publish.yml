@@ -6,9 +6,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: public-browser-filter-list
-  cancel-in-progress: false
 jobs:
   validate:
     runs-on: ubuntu-24.04
@@ -52,6 +49,9 @@ jobs:
   publish:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: validate
+    concurrency:
+      group: public-browser-filter-list
+      cancel-in-progress: false
     permissions:
       contents: write
     runs-on: ubuntu-24.04
@@ -75,7 +75,13 @@ jobs:
           if git ls-remote --exit-code --heads origin published >/dev/null; then
             git fetch origin published
             git worktree add -b output "$RUNNER_TEMP/published" origin/published
+            test "$(git -C "$RUNNER_TEMP/published" ls-files)" = "$(printf 'mobile-app-nags.txt\nrelease.json')"
+            test -f "$RUNNER_TEMP/published/mobile-app-nags.txt"
+            test ! -L "$RUNNER_TEMP/published/mobile-app-nags.txt"
+            test -f "$RUNNER_TEMP/published/release.json"
+            test ! -L "$RUNNER_TEMP/published/release.json"
           else
+            test "$?" -eq 2
             git worktree add --detach "$RUNNER_TEMP/published" HEAD
             git -C "$RUNNER_TEMP/published" switch --orphan output
           fi
