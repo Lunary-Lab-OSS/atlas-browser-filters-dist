@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-PACKAGE = "ghcr.io/lunary-lab/atlas-browser-filters"
+PACKAGE = "ghcr.io/lunary-lab-oss/atlas-browser-filters"
 FILES = {"mobile-app-nags.txt", "subscriptions.json", "release-manifest.json"}
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
